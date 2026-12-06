@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -125,6 +126,35 @@ def _alert_row(a):
 
 
 # ------------------------------------------------------------------ endpoints
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def home():
+    """Landing page for the API's root URL."""
+    m = METRICS
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MuleNet API</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{{margin:0;background:#061a1c;color:#e3f2f1;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}}
+main{{max-width:560px;padding:32px}}
+h1{{margin:0 0 6px;font-size:28px}} p{{color:#8fb3b0;line-height:1.6}}
+.ok{{display:inline-block;background:rgba(45,212,191,.12);color:#2dd4bf;border-radius:6px;padding:3px 10px;font-weight:600;font-size:13px}}
+ul{{padding:0;list-style:none}} li{{margin:8px 0}}
+a{{color:#2dd4bf}} code{{font-family:ui-monospace,Consolas,monospace;color:#e3f2f1}}
+</style></head><body><main>
+<span class="ok">API running</span>
+<h1>MuleNet API</h1>
+<p>Graph-based money-mule detection on synthetic UPI-style payments: {len(S):,} customers, {len(TX):,} payments,
+{len(RINGS)} rings detected, {m.get("alert_reduction", 0):.0%} fewer alerts than bank rules at the same catch rate.</p>
+<ul>
+<li><a href="/docs">Interactive API docs</a></li>
+<li><a href="/api/health">Health check</a> <code>/api/health</code></li>
+<li><a href="/api/metrics">Model metrics</a> <code>/api/metrics</code></li>
+<li><a href="/api/alerts?limit=10">Top 10 alerts</a> <code>/api/alerts</code></li>
+<li><a href="https://github.com/akshatdwivedi824/mulenet">Source code on GitHub</a></li>
+</ul>
+<p>All data is synthetic. No real customers or transactions.</p>
+</main></body></html>"""
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "accounts": int(len(S)), "transactions": int(len(TX))}
