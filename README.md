@@ -4,7 +4,7 @@
 
 ![MuleNet demo: triaging the alert queue, then replaying a mule ring's payments in order](docs/demo.gif)
 
-> Live demo: `https://<your-app>.vercel.app` · API docs: `https://<your-api>.onrender.com/docs`
+> Live demo: > **Live demo:** https://mulenet-teal.vercel.app · **API docs:** https://mulenet-api-kj1q.onrender.com/docs
 
 ---
 
