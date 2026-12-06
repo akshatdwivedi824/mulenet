@@ -1,0 +1,13 @@
+# Render blueprint for the MuleNet API (free plan).
+# The build generates the synthetic data and trains the models, so the repo stays small.
+services:
+  - type: web
+    name: mulenet-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python run_pipeline.py
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
