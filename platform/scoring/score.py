@@ -14,6 +14,7 @@ never reads. Outputs go back to the lake for Redshift to load:
 
 Run from the repo root with .venv active:
     python platform/scoring/score.py
+    python platform/scoring/score.py --as-of 2026-11-25                 # as Airflow runs it, one day at a time
     python platform/scoring/score.py --lake C:/path/to/local/lake     # local test copy
 """
 import argparse
@@ -55,9 +56,14 @@ def parquet_bytes(df, schema):
     return buf.getvalue()
 
 
-def rebuild_inputs(lake, raw_dir):
-    """Write transactions.csv, accounts.csv, devices.csv in the format MuleNet's pipeline reads."""
+def rebuild_inputs(lake, raw_dir, as_of=None):
+    """Write transactions.csv, accounts.csv, devices.csv in the format MuleNet's pipeline reads.
+    With as_of, only payments up to and including that date are used: a daily run never sees the future."""
     fact = read_parquet_prefix(lake, "curated/fact_transactions/")
+    if as_of:
+        fact = fact[fact["dt"] <= as_of]
+        if fact.empty:
+            raise SystemExit(f"No payments on or before {as_of}")
     acc = read_parquet_prefix(lake, "curated/dim_accounts/")
     dev = read_parquet_prefix(lake, "curated/dim_devices/")
     txl = pd.read_csv(io.BytesIO(lake.get("labels/transactions/txn_labels.csv")),
@@ -93,6 +99,8 @@ def main():
     ap.add_argument("--lake", default=None, help="default: s3://mulenet-lake-<account>")
     ap.add_argument("--profile", default="mulenet")
     ap.add_argument("--run-date", default=None, help="default: the latest date in the fact table")
+    ap.add_argument("--as-of", default=None,
+                    help="score using payments up to this date only (YYYY-MM-DD); also the run date. Airflow passes {{ ds }}")
     ap.add_argument("--alerts", type=int, default=200, help="top N accounts become alerts")
     a = ap.parse_args()
     t0 = time.time()
@@ -102,8 +110,8 @@ def main():
     if WORK.exists():
         shutil.rmtree(WORK)
     shutil.copytree(ROOT / "pipeline", WORK / "pipeline", ignore=shutil.ignore_patterns("__pycache__"))
-    n_tx, n_acc, n_dev, last_dt = rebuild_inputs(lake, WORK / "data" / "raw")
-    run_date = a.run_date or str(last_dt)[:10]
+    n_tx, n_acc, n_dev, last_dt = rebuild_inputs(lake, WORK / "data" / "raw", a.as_of)
+    run_date = a.as_of or a.run_date or str(last_dt)[:10]
     print(f"\n  lake: {lake.uri}\n  inputs rebuilt from curated/: {n_tx:,} payments, {n_acc:,} accounts, "
           f"{n_dev:,} device links  ({time.time() - t0:.0f} s)\n")
 

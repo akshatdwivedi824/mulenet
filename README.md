@@ -6,6 +6,7 @@
 
 > Live demo: > **Live demo:** https://mulenet-teal.vercel.app · **API docs:** https://mulenet-api-kj1q.onrender.com/docs
 
+**Data platform (AWS):** S3 lakehouse, Spark ETL, Athena/Iceberg warehouse and Airflow orchestration. See [platform/README.md](platform/README.md).
 ---
 
 ## The problem

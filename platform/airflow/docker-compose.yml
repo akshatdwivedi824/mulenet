@@ -1,0 +1,50 @@
+# Airflow for the MuleNet pipeline. Run from the repo root:
+#   docker compose -f platform/airflow/docker-compose.yml up -d --build
+#   then open http://localhost:8080
+#
+# Airflow's own metadata (DAG runs, task states) lives in Postgres, not SQLite:
+# SQLite allows one writer at a time, so a scheduler and a CLI command writing at
+# once can lock it and stop the scheduler. Postgres is what production Airflow uses.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow          # local-only database, never exposed outside Docker
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+    mem_limit: 512m
+
+  airflow:
+    build: .
+    image: mulenet-airflow:3.4.0
+    command: standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/mulenet/platform/airflow/dags
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # local only: no login screen
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
+      MULENET_REPO: /opt/mulenet
+      AWS_PROFILE: mulenet
+      AWS_REGION: ap-southeast-2
+    volumes:
+      - ../..:/opt/mulenet                             # the repo: DAG, scripts, data/raw
+      - ${USERPROFILE:-~}/.aws:/home/airflow/.aws:ro   # your AWS CLI profile, read-only
+      - airflow-home:/opt/airflow                      # Airflow's logs survive restarts
+    mem_limit: 5g
+
+volumes:
+  airflow-home:
+  airflow-db:

@@ -1,6 +1,7 @@
 -- Refresh the Iceberg serving tables for one scoring run. {run_date} is filled in by load.py.
 -- Each statement is one atomic Iceberg commit. Rings and daily alerts are replaced per run
--- (DELETE then INSERT); alert_history is an upsert (MERGE), so rerunning a run changes nothing.
+-- (DELETE then INSERT); alert_history is an upsert (MERGE) of a summary over all runs, so it is
+-- correct whatever order runs arrive in, and rerunning changes nothing.
 
 DELETE FROM mulenet_mart.high_risk_rings WHERE run_date = DATE '{run_date}';
 
@@ -34,20 +35,29 @@ SELECT s.run_date,
 FROM mulenet_mart.account_features_daily f
 JOIN mulenet_mart.model_scores s ON s.account_id = f.account_id
 WHERE s.is_alert AND s.run_part = '{run_date}'
+  AND f.dt <= '{run_date}'                 -- as of the run: never count later days
 GROUP BY s.run_date, f.date_key;
 
 MERGE INTO mulenet_mart.alert_history t
 USING (
-    SELECT account_id, run_date, score, "rank" AS rnk, detected_ring
+    -- summary over ALL scoring runs, so the result is the same whatever order runs arrive in
+    SELECT account_id,
+           MIN(run_date)                    AS first_alert_date,
+           MAX(run_date)                    AS last_alert_date,
+           CAST(COUNT(DISTINCT run_date) AS integer) AS times_alerted,
+           MAX_BY(score, run_date)          AS last_score,
+           MAX_BY("rank", run_date)         AS last_rank,
+           MAX_BY(detected_ring, run_date)  AS last_ring
     FROM mulenet_mart.model_scores
-    WHERE run_part = '{run_date}' AND is_alert
+    WHERE is_alert
+    GROUP BY account_id
 ) s
 ON t.account_id = s.account_id
-WHEN MATCHED AND s.run_date > t.last_alert_date THEN
-    UPDATE SET last_alert_date = s.run_date, times_alerted = t.times_alerted + 1,
-               last_score = s.score, last_rank = s.rnk, last_ring = s.detected_ring
-WHEN MATCHED AND s.run_date = t.last_alert_date THEN
-    UPDATE SET last_score = s.score, last_rank = s.rnk, last_ring = s.detected_ring
+WHEN MATCHED THEN
+    UPDATE SET first_alert_date = s.first_alert_date, last_alert_date = s.last_alert_date,
+               times_alerted = s.times_alerted, last_score = s.last_score,
+               last_rank = s.last_rank, last_ring = s.last_ring
 WHEN NOT MATCHED THEN
     INSERT (account_id, first_alert_date, last_alert_date, times_alerted, last_score, last_rank, last_ring)
-    VALUES (s.account_id, s.run_date, s.run_date, 1, s.score, s.rnk, s.detected_ring);
+    VALUES (s.account_id, s.first_alert_date, s.last_alert_date, s.times_alerted,
+            s.last_score, s.last_rank, s.last_ring);

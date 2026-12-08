@@ -1,0 +1,46 @@
+﻿
+=== Ingestion (S3 + Lambda): check_ingest.py
+  PASS  Bucket blocks all public access                    mulenet-lake-383533030685
+  PASS  Bucket encrypted at rest                           AES256
+  PASS  Every day has a raw partition (31 days)            
+  PASS  Raw + quarantine = events sent, every day          223,401 raw + 1,106 quarantine = 224,507 sent
+  PASS  Quarantine count = events broken on purpose        1106 rejected
+  PASS  Reject reasons match what was broken               
+  PASS  Duplicates in raw/ = cross-batch resends injected  71 in raw/, 71 injected (Spark removes them)
+  PASS  Label columns never reach raw/                     
+  PASS  Lambda role: write raw/ only (least privilege)     write raw/ yes; write curated/, read, delete no
+
+=== ETL (Spark, curated zone): check_etl.py
+  PASS  Every raw day has a fact partition and run report (31 days)  
+  PASS  fact_transactions schema matches the contract                
+  PASS  Raw = fact + rejected, every day                             223,401 raw = 223,172 fact + 229 rejected
+  PASS  Spark rejects = events broken for Spark, per reason          229 expected, 229 rejected
+  PASS  No duplicate txn_id in fact_transactions                     
+  PASS  Every fact account exists in dim_accounts                    
+  PASS  Every fact date_key exists in dim_date                       
+  PASS  account_features_daily: one row per account per day          
+  PASS  Feature counts add up to fact rows                           out 223,172, in 223,172, fact 223,172
+  PASS  No negative ratios or dwell times                            
+  PASS  No label columns in curated/                                 
+  PASS  Fact files are Snappy Parquet, one per day                   31 files
+
+=== Warehouse (Athena + Iceberg): check_warehouse.py
+  PASS  Row counts in Athena = rows in the lake (7 tables)              fact 223,172, features 150,819, scores 43,477
+  PASS  Total amount in Athena = total in the lake                      Rs 1,686,899,278.03
+  PASS  No duplicate txn_id                                             
+  PASS  Every foreign key resolves (accounts, dates, scores)            
+  PASS  Partition pruning: one day scans <10% of all days               all 31 days 1105 KB, one day 34 KB
+  PASS  Latest scoring run found                                        2026-12-01
+  PASS  high_risk_rings has every detected ring                         30 rings
+  PASS  daily_alerts covers the activity days                           30 days
+  PASS  alert_history: one row per alerted account, no double counting  217 accounts, max times_alerted 7 over 7 run(s)
+  PASS  Alert precision in SQL = model's precision@200                  197/200 = 0.985 (model says 0.985)
+  PASS  Workgroup enforces a per-query scan cap                         1024 MB per query, enforced
+  PASS  Analyst policy: curated yes; labels, raw, writes no             reads curated/ only; labels/, raw/ and eval tables hidden; no writes
+
+=== MuleNet platform
+  PASS  Ingestion (S3 + Lambda)         9 pass, 0 warn, 0 fail  (137 s)
+  PASS  ETL (Spark, curated zone)      12 pass, 0 warn, 0 fail  (314 s)
+  PASS  Warehouse (Athena + Iceberg)   12 pass, 0 warn, 0 fail  (87 s)
+
+  33 checks passed across 3 stages in 537 s
