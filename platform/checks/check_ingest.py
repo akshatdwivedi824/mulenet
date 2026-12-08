@@ -101,8 +101,12 @@ def main():
         "; ".join(rej_bad[:3]) if rej_bad else f"{total_q} rejected")
     row("Reject reasons match what was broken", not reason_bad,
         "mismatch on " + ", ".join(reason_bad[:5]) if reason_bad else "")
-    dups = sum(1 for _, c in seen_ids.items() if c > 1)
-    row("No duplicate txn_id in raw/", dups == 0, f"{dups} duplicated" if dups else "")
+    # The Lambda only sees one batch, so a resend in a LATER batch lands in raw/ on purpose;
+    # Spark removes it on Day 2. raw/ must hold exactly the injected cross-batch copies.
+    extra = sum(c - 1 for c in seen_ids.values() if c > 1)
+    want = sum(m.get("expected_etl_reasons", {}).get("duplicate_txn_id_cross_batch", 0) for m in days.values())
+    row("Duplicates in raw/ = cross-batch resends injected", extra == want,
+        f"{extra} in raw/, {want} injected (Spark removes them)")
     row("Label columns never reach raw/", label_leak == 0, f"{label_leak} rows carry labels" if label_leak else "")
 
     # 3. The Lambda's role can write the landing zones and nothing else.

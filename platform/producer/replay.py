@@ -2,7 +2,8 @@
 
 Reads data/raw/transactions.csv, drops the ground-truth label columns (a real
 payment stream would not carry them), injects a small, seeded share of broken
-events so the quality checks have something real to catch, and invokes the
+events so both quality layers have something real to catch (0.5% the Lambda
+must reject, 0.1% only the Spark ETL can catch), and invokes the
 ingestion Lambda in micro-batches.
 
 Run from the repo root:
@@ -71,11 +72,39 @@ def corrupt_batch(batch, rate, rng):
     return batch, dict(reasons)
 
 
+ETL_CORRUPTIONS = ["unknown_account", "duplicate_txn_id_cross_batch"]
+
+
+def etl_corrupt(batch, original, prev_clean, rate, rng):
+    """Break events in ways the Lambda CANNOT see but the Spark ETL must catch:
+    a payment to an account that is not in the account master, and a resend of a
+    payment from the previous batch (a cross-batch duplicate).
+    Returns (events, {reason: count}, clean events usable by the next batch)."""
+    batch = [dict(e) for e in batch]                   # never mutate the source events
+    untouched = [i for i, ev in enumerate(original) if batch[i] == ev]
+    clean_idx = set(untouched)
+    reasons = defaultdict(int)
+    extra = []
+    for i in untouched:
+        if rng.random() >= rate:
+            continue
+        if prev_clean and rng.random() < 0.5:
+            extra.append(dict(prev_clean.pop(rng.randrange(len(prev_clean)))))
+            reasons["duplicate_txn_id_cross_batch"] += 1
+        else:
+            batch[i]["dst"] = f"A9{rng.randrange(100000):05d}"   # well-formed, but no such account
+            clean_idx.discard(i)
+            reasons["unknown_account"] += 1
+    batch = batch + extra
+    return batch, dict(reasons), [batch[i] for i in sorted(clean_idx)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", default="all", help="'all' or comma-separated YYYY-MM-DD")
     ap.add_argument("--batch-size", type=int, default=2000)
-    ap.add_argument("--corrupt-rate", type=float, default=0.005)
+    ap.add_argument("--corrupt-rate", type=float, default=0.005, help="share broken for the Lambda to catch")
+    ap.add_argument("--etl-corrupt-rate", type=float, default=0.001, help="share broken for the Spark ETL to catch")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--function", default="mulenet-ingest")
     ap.add_argument("--profile", default="mulenet")
@@ -105,17 +134,26 @@ def main():
     manifest_path = OUT / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {"days": {}}
     manifest.update({"seed": a.seed, "batch_size": a.batch_size, "corrupt_rate": a.corrupt_rate,
+                     "etl_corrupt_rate": a.etl_corrupt_rate,
                      "function": a.function})
 
     t0 = time.time()
-    total_sent = total_bad = 0
+    total_sent = total_bad = total_etl = 0
     for day, events in days.items():
         rng = random.Random(f"{a.seed}-{day}")            # per-day seed: rerunning one day is reproducible
+        etl_rng = random.Random(f"{a.seed}-{day}-etl")    # separate stream, so Day 1's Lambda results are unchanged
+        prev_clean = []
         entry = {"source_rows": len(events), "sent": 0, "batches": 0,
                  "expected_rejected": 0, "expected_reasons": defaultdict(int),
+                 "expected_etl_rejected": 0, "expected_etl_reasons": defaultdict(int),
                  "lambda_accepted": 0, "lambda_rejected": 0}
         for b, start in enumerate(range(0, len(events), a.batch_size)):
-            batch, reasons = corrupt_batch(events[start:start + a.batch_size], a.corrupt_rate, rng)
+            original = events[start:start + a.batch_size]
+            batch, reasons = corrupt_batch(original, a.corrupt_rate, rng)
+            batch, etl_reasons, prev_clean = etl_corrupt(batch, original, prev_clean, a.etl_corrupt_rate, etl_rng)
+            for k, v in etl_reasons.items():
+                entry["expected_etl_reasons"][k] += v
+                entry["expected_etl_rejected"] += v
             batch_id = f"{day}-{b:04d}"
             entry["sent"] += len(batch)
             entry["batches"] += 1
@@ -131,16 +169,18 @@ def main():
                 entry["lambda_accepted"] += body["accepted"]
                 entry["lambda_rejected"] += body["rejected"]
         entry["expected_reasons"] = dict(entry["expected_reasons"])
+        entry["expected_etl_reasons"] = dict(entry["expected_etl_reasons"])
         manifest["days"][day] = entry
         total_sent += entry["sent"]
         total_bad += entry["expected_rejected"]
+        total_etl += entry["expected_etl_rejected"]
         tag = "planned" if a.dry_run else f"accepted {entry['lambda_accepted']:>5}, rejected {entry['lambda_rejected']:>3}"
         print(f"  {day}  {entry['batches']} batches, {entry['sent']:>5} events, "
-              f"{entry['expected_rejected']:>2} broken on purpose  ->  {tag}")
+              f"{entry['expected_rejected']:>2} + {entry['expected_etl_rejected']} broken on purpose  ->  {tag}")
 
     if not a.dry_run:
         manifest_path.write_text(json.dumps(manifest, indent=2))
-    print(f"\n  {len(days)} day(s), {total_sent:,} events, {total_bad} broken on purpose, "
+    print(f"\n  {len(days)} day(s), {total_sent:,} events, broken on purpose: {total_bad} for the Lambda, {total_etl} for Spark, "
           f"{time.time() - t0:.0f} s" + ("  (dry run: nothing sent, manifest not written)" if a.dry_run else
                                           f"\n  Manifest: {manifest_path}"))
 
