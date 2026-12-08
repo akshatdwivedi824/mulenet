@@ -20,3 +20,11 @@ variable "raw_retention_days" {
   type        = number
   default     = 30
 }
+
+# --- Day 3: Athena ---
+
+variable "athena_scan_limit_mb" {
+  description = "Any single query that would scan more than this is cancelled (cost guardrail). The whole lake is ~10 MB."
+  type        = number
+  default     = 1024
+}

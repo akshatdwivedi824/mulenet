@@ -20,3 +20,5 @@ web/dist/
 
 platform/terraform/.build/
 platform/producer/out/
+
+platform/scoring/.work/

@@ -4,7 +4,7 @@ locals {
   bucket = "${var.project}-lake-${data.aws_caller_identity.me.account_id}"
 }
 
-# One bucket, three zones: raw/, quarantine/, curated/
+# One bucket, zones: raw/, quarantine/, curated/, labels/ (restricted), warehouse/ (Iceberg), athena-results/
 resource "aws_s3_bucket" "lake" {
   bucket        = local.bucket
   force_destroy = true # lets `terraform destroy` remove it even with objects inside
@@ -56,6 +56,17 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
     }
     expiration {
       days = var.raw_retention_days
+    }
+  }
+
+  rule {
+    id     = "expire-athena-results"
+    status = "Enabled"
+    filter {
+      prefix = "athena-results/"
+    }
+    expiration {
+      days = 7
     }
   }
 }
